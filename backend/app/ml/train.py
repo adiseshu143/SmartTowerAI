@@ -11,6 +11,7 @@ training baseline fitting so persistent faults are not learned as normal expecta
 """
 from datetime import datetime, timezone
 import io
+import os
 from pathlib import Path
 from typing import Any, Dict, Tuple
 
@@ -96,9 +97,10 @@ def train_building_models(
         else:
             test_norm_mask = np.ones(len(test_df), dtype=bool)
 
+        is_vercel = bool(os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV"))
         rf = RandomForestRegressor(
-            n_estimators=60,
-            max_depth=10,
+            n_estimators=30 if is_vercel else 60,
+            max_depth=8 if is_vercel else 10,
             min_samples_leaf=4,
             random_state=random_state,
             n_jobs=1,

@@ -109,32 +109,42 @@ def store_dataset_dataframe(
     db.flush()
 
     records = [
-        ConsumptionRecord(
-            building_id=building.id,
-            dataset_id=ds.id,
-            timestamp=pd.to_datetime(row["timestamp"]).to_pydatetime(),
-            occupancy=int(row["occupancy"]),
-            outdoor_temperature_c=float(row["outdoor_temperature_c"]),
-            indoor_temperature_c=float(row["indoor_temperature_c"]),
-            humidity_percent=float(row["humidity_percent"]),
-            electricity_kwh=float(row["electricity_kwh"]),
-            water_litres=float(row["water_litres"]),
-            hvac_kwh=float(row["hvac_kwh"]),
-            lighting_kwh=float(row["lighting_kwh"]),
-            elevator_kwh=float(row["elevator_kwh"]),
-            pump_kwh=float(row["pump_kwh"]),
-            ventilation_kwh=float(row["ventilation_kwh"]),
-            other_equipment_kwh=float(row["other_equipment_kwh"]),
-            equipment_operating_hours=float(row["equipment_operating_hours"]),
-            is_anomaly_gt=bool(row.get("is_anomaly_gt", False)),
-            anomaly_type_gt=str(row.get("anomaly_type_gt", "") or ""),
-        )
+        {
+            "building_id": building.id,
+            "dataset_id": ds.id,
+            "timestamp": pd.to_datetime(row["timestamp"]).to_pydatetime(),
+            "occupancy": int(row["occupancy"]),
+            "outdoor_temperature_c": float(row["outdoor_temperature_c"]),
+            "indoor_temperature_c": float(row["indoor_temperature_c"]),
+            "humidity_percent": float(row["humidity_percent"]),
+            "electricity_kwh": float(row["electricity_kwh"]),
+            "water_litres": float(row["water_litres"]),
+            "hvac_kwh": float(row["hvac_kwh"]),
+            "lighting_kwh": float(row["lighting_kwh"]),
+            "elevator_kwh": float(row["elevator_kwh"]),
+            "pump_kwh": float(row["pump_kwh"]),
+            "ventilation_kwh": float(row["ventilation_kwh"]),
+            "other_equipment_kwh": float(row["other_equipment_kwh"]),
+            "equipment_operating_hours": float(row["equipment_operating_hours"]),
+            "is_anomaly_gt": bool(row.get("is_anomaly_gt", False)),
+            "anomaly_type_gt": str(row.get("anomaly_type_gt", "") or ""),
+        }
         for row in df.to_dict(orient="records")
     ]
-    db.bulk_save_objects(records)
+    db.bulk_insert_mappings(ConsumptionRecord, records)
     db.commit()
     db.refresh(ds)
     return ds
+
+
+def ensure_building_has_demo_data(db: Session, building_id: int) -> None:
+    """Lazily seed synthetic dataset and ML run if building is demo-assumed and has no data yet."""
+    has_ds = db.query(Dataset.id).filter(Dataset.building_id == building_id).first()
+    if has_ds:
+        return
+    bldg = db.query(Building).filter(Building.id == building_id).first()
+    if bldg and bldg.is_demo_assumed:
+        seed_demo_workspace_if_needed(db)
 
 
 def load_dataset_dataframe(
@@ -149,7 +159,12 @@ def load_dataset_dataframe(
     else:
         ds = q.order_by(Dataset.uploaded_at.desc(), Dataset.id.desc()).first()
     if not ds:
-        raise ValueError("No dataset available for this building. Generate synthetic data or upload a CSV first.")
+        bldg = db.query(Building).filter(Building.id == building_id).first()
+        if bldg and bldg.is_demo_assumed:
+            seed_demo_workspace_if_needed(db)
+            ds = db.query(Dataset).filter(Dataset.building_id == building_id).order_by(Dataset.id.desc()).first()
+    if not ds:
+        raise ValueError("No dataset available for this building. Generate a simulation dataset or upload a CSV first.")
 
     rows = (
         db.query(ConsumptionRecord)
@@ -233,52 +248,53 @@ def run_full_ml_and_assessment(
     merged = df.merge(pred_df, on="timestamp", how="inner")
 
     pred_objs = [
-        Prediction(
-            building_id=building.id,
-            dataset_id=ds.id,
-            model_run_id=model_run.id,
-            timestamp=pd.to_datetime(row["timestamp"]).to_pydatetime(),
-            actual_electricity_kwh=float(row["electricity_kwh"]),
-            expected_electricity_kwh=float(row["expected_electricity_kwh"]),
-            residual_electricity_kwh=round(float(row["electricity_kwh"] - row["expected_electricity_kwh"]), 2),
-            actual_water_litres=float(row["water_litres"]),
-            expected_water_litres=float(row["expected_water_litres"]),
-            residual_water_litres=round(float(row["water_litres"] - row["expected_water_litres"]), 2),
-            expected_hvac_kwh=float(row["expected_hvac_kwh"]),
-            expected_lighting_kwh=float(row["expected_lighting_kwh"]),
-            expected_elevator_kwh=float(row["expected_elevator_kwh"]),
-            expected_pump_kwh=float(row["expected_pump_kwh"]),
-            expected_ventilation_kwh=float(row["expected_ventilation_kwh"]),
-            expected_other_kwh=float(row["expected_other_kwh"]),
-            cluster_id=int(row["cluster_id"]),
-            cluster_label=str(row["cluster_label"]),
-        )
+        {
+            "building_id": building.id,
+            "dataset_id": ds.id,
+            "model_run_id": model_run.id,
+            "timestamp": pd.to_datetime(row["timestamp"]).to_pydatetime(),
+            "actual_electricity_kwh": float(row["electricity_kwh"]),
+            "expected_electricity_kwh": float(row["expected_electricity_kwh"]),
+            "residual_electricity_kwh": round(float(row["electricity_kwh"] - row["expected_electricity_kwh"]), 2),
+            "actual_water_litres": float(row["water_litres"]),
+            "expected_water_litres": float(row["expected_water_litres"]),
+            "residual_water_litres": round(float(row["water_litres"] - row["expected_water_litres"]), 2),
+            "expected_hvac_kwh": float(row["expected_hvac_kwh"]),
+            "expected_lighting_kwh": float(row["expected_lighting_kwh"]),
+            "expected_elevator_kwh": float(row["expected_elevator_kwh"]),
+            "expected_pump_kwh": float(row["expected_pump_kwh"]),
+            "expected_ventilation_kwh": float(row["expected_ventilation_kwh"]),
+            "expected_other_kwh": float(row["expected_other_kwh"]),
+            "cluster_id": int(row["cluster_id"]),
+            "cluster_label": str(row["cluster_label"]),
+        }
         for row in merged.to_dict(orient="records")
     ]
-    db.bulk_save_objects(pred_objs)
+    db.bulk_insert_mappings(Prediction, pred_objs)
 
     anom_objs = [
-        Anomaly(
-            building_id=building.id,
-            dataset_id=ds.id,
-            model_run_id=model_run.id,
-            timestamp=a["timestamp"],
-            anomaly_type=a["anomaly_type"],
-            affected_equipment=a["affected_equipment"],
-            severity=a["severity"],
-            anomaly_score=a["anomaly_score"],
-            actual_value=a["actual_value"],
-            expected_value=a["expected_value"],
-            excess_value=a["excess_value"],
-            deviation_pct=a["deviation_pct"],
-            unit=a["unit"],
-            possible_causes=a["possible_causes"],
-            suggested_investigation=a["suggested_investigation"],
-            status="open",
-        )
+        {
+            "building_id": building.id,
+            "dataset_id": ds.id,
+            "model_run_id": model_run.id,
+            "timestamp": a["timestamp"],
+            "anomaly_type": a["anomaly_type"],
+            "affected_equipment": a["affected_equipment"],
+            "severity": a["severity"],
+            "anomaly_score": a["anomaly_score"],
+            "actual_value": a["actual_value"],
+            "expected_value": a["expected_value"],
+            "excess_value": a["excess_value"],
+            "deviation_pct": a["deviation_pct"],
+            "unit": a["unit"],
+            "possible_causes": a["possible_causes"],
+            "suggested_investigation": a["suggested_investigation"],
+            "status": "open",
+        }
         for a in train_out["anomalies"]
     ]
-    db.bulk_save_objects(anom_objs)
+    if anom_objs:
+        db.bulk_insert_mappings(Anomaly, anom_objs)
 
     # Assess Efficiency & Recommendations for full period
     eff_dict = assess_building_efficiency(

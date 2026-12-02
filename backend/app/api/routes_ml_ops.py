@@ -34,7 +34,7 @@ from app.schemas.schemas import (
     TrainRequest,
 )
 from app.services.efficiency_engine import assess_building_efficiency
-from app.services.pipeline_service import load_merged_predictions_df, run_full_ml_and_assessment
+from app.services.pipeline_service import ensure_building_has_demo_data, load_merged_predictions_df, run_full_ml_and_assessment
 from app.services.recommendation_engine import compute_savings_scenarios
 
 
@@ -55,6 +55,7 @@ def train_models(payload: TrainRequest, db: Session = Depends(get_db)):
 
 @router.get("/ml/status")
 def ml_status(building_id: int, db: Session = Depends(get_db)):
+    ensure_building_has_demo_data(db, building_id)
     run = (
         db.query(ModelRun)
         .filter(ModelRun.building_id == building_id)
@@ -78,6 +79,7 @@ def ml_status(building_id: int, db: Session = Depends(get_db)):
 
 @router.get("/ml/metrics")
 def ml_metrics(building_id: int, db: Session = Depends(get_db)):
+    ensure_building_has_demo_data(db, building_id)
     run = (
         db.query(ModelRun)
         .filter(ModelRun.building_id == building_id)
@@ -147,6 +149,7 @@ def list_anomalies(
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
 ):
+    ensure_building_has_demo_data(db, building_id)
     q = db.query(Anomaly).filter(Anomaly.building_id == building_id)
     if severity:
         q = q.filter(Anomaly.severity == severity)
@@ -247,6 +250,7 @@ def assess_efficiency_endpoint(payload: AssessEfficiencyRequest, db: Session = D
 
 @router.get("/efficiency/summary")
 def get_efficiency_summary(building_id: int, db: Session = Depends(get_db)):
+    ensure_building_has_demo_data(db, building_id)
     row = (
         db.query(EfficiencyAssessment)
         .filter(EfficiencyAssessment.building_id == building_id)
@@ -284,6 +288,7 @@ def get_efficiency_summary(building_id: int, db: Session = Depends(get_db)):
 
 @router.get("/recommendations")
 def list_recommendations(building_id: int, db: Session = Depends(get_db)):
+    ensure_building_has_demo_data(db, building_id)
     recs = (
         db.query(Recommendation)
         .filter(Recommendation.building_id == building_id)

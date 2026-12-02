@@ -14,7 +14,7 @@ from app.database.session import get_db
 from app.ml.preprocessing import validate_and_preprocess_dataframe
 from app.models.entities import Building, ConsumptionRecord, Dataset
 from app.schemas.schemas import DatasetOut, ManualRecordCreate, SyntheticGenerateRequest
-from app.services.pipeline_service import run_full_ml_and_assessment, store_dataset_dataframe
+from app.services.pipeline_service import ensure_building_has_demo_data, run_full_ml_and_assessment, store_dataset_dataframe
 from app.services.synthetic_data import REQUIRED_COLUMNS, generate_synthetic_tower_dataset
 
 
@@ -25,6 +25,7 @@ router = APIRouter(tags=["Datasets & Consumption"])
 def list_datasets(building_id: Optional[int] = None, db: Session = Depends(get_db)):
     q = db.query(Dataset)
     if building_id is not None:
+        ensure_building_has_demo_data(db, building_id)
         q = q.filter(Dataset.building_id == building_id)
     return q.order_by(Dataset.uploaded_at.desc(), Dataset.id.desc()).all()
 
