@@ -155,7 +155,7 @@ export const DataManagementPage: React.FC = () => {
           />
           <label className="block border-2 border-dashed border-slate-300 dark:border-slate-700 rounded-2xl p-6 text-center cursor-pointer hover:border-[#2563EB] transition">
             <FileSpreadsheet className="w-8 h-8 text-[#2563EB] mx-auto mb-2" />
-            <div className="text-sm font-medium">{selectedFile ? selectedFile.name : 'Click or drop .csv file here (max 15 MB)'}</div>
+            <div className="text-sm font-medium">{selectedFile ? selectedFile.name : 'Click or drop .csv file here (max 4 MB serverless / 15 MB local)'}</div>
             <div className="text-xs text-[#64748B] mt-1">Validates timestamps, negative values, duplicates, and subsystem sum</div>
             <input
               type="file"

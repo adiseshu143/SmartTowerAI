@@ -1,11 +1,14 @@
 """ML, Anomalies, Efficiency Assessment, Recommendations, and Reports endpoints."""
-import io
 from datetime import datetime
+import io
+import json
+import logging
 from typing import Optional
+import urllib.request
 
 import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -21,7 +24,7 @@ from app.models.entities import (
     Recommendation,
     Report,
 )
-from app.reports.pdf_generator import generate_building_efficiency_pdf
+from app.reports.pdf_generator import generate_building_efficiency_pdf_bytes
 from app.schemas.schemas import (
     AssessEfficiencyRequest,
     GenerateReportRequest,
@@ -116,10 +119,10 @@ def ml_metrics(building_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/ml/predict")
-def ml_predict_point(payload: PredictPointRequest):
+def ml_predict_point(payload: PredictPointRequest, db: Session = Depends(get_db)):
     settings = get_settings()
     try:
-        bundle = load_latest_bundle(settings.model_path, payload.building_id)
+        bundle = load_latest_bundle(settings.model_path, payload.building_id, db=db)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     preds = predict_single_point(
@@ -348,6 +351,27 @@ def calculate_scenarios(payload: SavingsScenarioRequest, db: Session = Depends(g
     )
 
 
+def _upload_pdf_to_vercel_blob(filename: str, pdf_bytes: bytes, token: str) -> Optional[str]:
+    """Upload PDF report bytes to Vercel Blob when BLOB_READ_WRITE_TOKEN is configured."""
+    try:
+        req = urllib.request.Request(
+            url=f"https://blob.vercel-storage.com/{filename}",
+            data=pdf_bytes,
+            method="PUT",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/pdf",
+                "x-add-random-suffix": "1",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+            return payload.get("url")
+    except Exception as exc:
+        logging.getLogger("smarttower.blob").warning("Vercel Blob upload skipped: %s", exc)
+        return None
+
+
 @router.post("/reports/generate")
 def generate_report(payload: GenerateReportRequest, db: Session = Depends(get_db)):
     settings = get_settings()
@@ -405,10 +429,7 @@ def generate_report(payload: GenerateReportRequest, db: Session = Depends(get_db
     )
 
     safe_pdf_name = sanitize_filename(f"efficiency_report_{bldg.id}.pdf", ".pdf")
-    pdf_path = resolve_safe_path(settings.reports_path, safe_pdf_name)
-
-    generate_building_efficiency_pdf(
-        output_path=pdf_path,
+    pdf_bytes = generate_building_efficiency_pdf_bytes(
         building={
             "id": bldg.id,
             "name": bldg.name,
@@ -447,6 +468,16 @@ def generate_report(payload: GenerateReportRequest, db: Session = Depends(get_db
         merged_df=df,
     )
 
+    try:
+        pdf_path = resolve_safe_path(settings.reports_path, safe_pdf_name)
+        pdf_path.write_bytes(pdf_bytes)
+    except OSError:
+        pass
+
+    blob_url = None
+    if settings.blob_read_write_token:
+        blob_url = _upload_pdf_to_vercel_blob(safe_pdf_name, pdf_bytes, settings.blob_read_write_token)
+
     report = Report(
         building_id=bldg.id,
         assessment_id=assessment.id,
@@ -454,7 +485,9 @@ def generate_report(payload: GenerateReportRequest, db: Session = Depends(get_db
         report_type="efficiency_assessment",
         period_start=eff_dict["period_start"],
         period_end=eff_dict["period_end"],
-        file_path=pdf_path.name,
+        file_path=safe_pdf_name,
+        pdf_blob=pdf_bytes,
+        blob_url=blob_url,
     )
     db.add(report)
     db.commit()
@@ -466,6 +499,7 @@ def generate_report(payload: GenerateReportRequest, db: Session = Depends(get_db
         "period_end": report.period_end.isoformat(),
         "generated_at": report.generated_at.isoformat(),
         "overall_score": eff_dict["overall_score"],
+        "blob_url": report.blob_url,
     }
 
 
@@ -484,6 +518,7 @@ def list_reports(building_id: Optional[int] = None, db: Session = Depends(get_db
             "period_start": r.period_start.isoformat(),
             "period_end": r.period_end.isoformat(),
             "generated_at": r.generated_at.isoformat(),
+            "blob_url": r.blob_url,
         }
         for r in rows
     ]
@@ -495,14 +530,22 @@ def download_report(report_id: int, db: Session = Depends(get_db)):
     report = db.query(Report).filter(Report.id == report_id).first()
     if not report:
         raise HTTPException(status_code=404, detail="Report not found.")
+
+    if report.pdf_blob:
+        return Response(
+            content=report.pdf_blob,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="SmartTower_Efficiency_Report_{report.id}.pdf"'},
+        )
+
     safe_path = resolve_safe_path(settings.reports_path, report.file_path)
-    if not safe_path.exists():
-        raise HTTPException(status_code=404, detail="Report PDF file missing on disk.")
-    return FileResponse(
-        path=str(safe_path),
-        media_type="application/pdf",
-        filename=f"SmartTower_Efficiency_Report_{report.id}.pdf",
-    )
+    if safe_path.exists():
+        return FileResponse(
+            path=str(safe_path),
+            media_type="application/pdf",
+            filename=f"SmartTower_Efficiency_Report_{report.id}.pdf",
+        )
+    raise HTTPException(status_code=404, detail="Report PDF content is unavailable.")
 
 
 @router.get("/reports/export/csv")

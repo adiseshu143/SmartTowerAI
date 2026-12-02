@@ -11,6 +11,7 @@ from sqlalchemy import (
     Index,
     Integer,
     JSON,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -158,6 +159,7 @@ class ModelRun(Base):
     feature_importance: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
     cluster_summary: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
     artifact_path: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    artifact_blob: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
     trained_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 
 
@@ -288,4 +290,6 @@ class Report(Base):
     period_start: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     period_end: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     file_path: Mapped[str] = mapped_column(String(255), nullable=False)
+    pdf_blob: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
+    blob_url: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
     generated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)

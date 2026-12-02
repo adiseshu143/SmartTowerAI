@@ -220,6 +220,7 @@ def run_full_ml_and_assessment(
         feature_importance=train_out["feature_importance"],
         cluster_summary=train_out["cluster_summary"],
         artifact_path=train_out["artifact_path"],
+        artifact_blob=train_out.get("artifact_blob"),
     )
     db.add(model_run)
     db.flush()
@@ -401,7 +402,10 @@ def seed_demo_workspace_if_needed(db: Session) -> None:
             operating_end_hour=bldg.operating_end_hour,
         )
         sample_csv_path = settings.data_path / "sample" / "sample_building_dataset.csv"
-        df.to_csv(sample_csv_path, index=False)
+        try:
+            df.to_csv(sample_csv_path, index=False)
+        except OSError:
+            pass
         store_dataset_dataframe(
             db=db,
             building=bldg,

@@ -177,6 +177,21 @@ def test_api_end_to_end_workflow():
         assert dl.headers["content-type"] == "application/pdf"
         assert dl.content[:4] == b"%PDF"
 
+        pred_pt = client.post(
+            "/api/ml/predict",
+            json={
+                "building_id": bid,
+                "timestamp": "2026-12-01T10:00:00",
+                "occupancy": 900,
+                "outdoor_temperature_c": 31.0,
+                "indoor_temperature_c": 23.5,
+                "humidity_percent": 50.0,
+                "equipment_operating_hours": 1.0,
+            },
+        )
+        assert pred_pt.status_code == 200
+        assert pred_pt.json()["predictions"]["expected_electricity_kwh"] > 0
+
         # Invalid CSV upload rejection
         bad_csv = io.BytesIO(b"col_a,col_b\n1,2\n")
         bad_up = client.post(

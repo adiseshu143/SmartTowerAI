@@ -64,7 +64,10 @@ def generate_synthetic_dataset(payload: SyntheticGenerateRequest, db: Session = 
     )
     safe_name = sanitize_filename(f"synthetic_seed{payload.seed}_{payload.days}d.csv", ".csv")
     dest_path = resolve_safe_path(settings.data_path / "sample", safe_name)
-    df.to_csv(dest_path, index=False)
+    try:
+        df.to_csv(dest_path, index=False)
+    except OSError:
+        pass
 
     ds = store_dataset_dataframe(
         db=db,
@@ -119,7 +122,10 @@ async def upload_csv_dataset(
 
     safe_name = sanitize_filename(file.filename, ".csv")
     raw_dest = resolve_safe_path(settings.data_path / "raw", safe_name)
-    raw_dest.write_bytes(content)
+    try:
+        raw_dest.write_bytes(content)
+    except OSError:
+        pass
 
     ds = store_dataset_dataframe(
         db=db,

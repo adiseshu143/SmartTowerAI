@@ -10,6 +10,7 @@ Uses chronological 70% / 15% / 15% splits and excludes known anomalous intervals
 training baseline fitting so persistent faults are not learned as normal expectations.
 """
 from datetime import datetime, timezone
+import io
 from pathlib import Path
 from typing import Any, Dict, Tuple
 
@@ -96,11 +97,11 @@ def train_building_models(
             test_norm_mask = np.ones(len(test_df), dtype=bool)
 
         rf = RandomForestRegressor(
-            n_estimators=120,
-            max_depth=14,
-            min_samples_leaf=3,
+            n_estimators=60,
+            max_depth=10,
+            min_samples_leaf=4,
             random_state=random_state,
-            n_jobs=-1,
+            n_jobs=1,
         )
         rf.fit(X_train_norm, y_train)
         rf_models[target_col] = rf
@@ -218,8 +219,16 @@ def train_building_models(
             "deviation_threshold_pct": deviation_threshold_pct,
         },
     }
-    joblib.dump(bundle, artifact_file)
-    joblib.dump(bundle, latest_file)
+    buf = io.BytesIO()
+    joblib.dump(bundle, buf, compress=3)
+    artifact_bytes = buf.getvalue()
+
+    try:
+        model_dir.mkdir(parents=True, exist_ok=True)
+        artifact_file.write_bytes(artifact_bytes)
+        latest_file.write_bytes(artifact_bytes)
+    except OSError:
+        pass
 
     metrics_payload = {
         "electricity": regression_metrics["electricity_kwh"],
@@ -239,6 +248,7 @@ def train_building_models(
     return {
         "version": version,
         "artifact_path": str(artifact_file),
+        "artifact_blob": artifact_bytes,
         "train_size": len(train_df),
         "val_size": len(val_df),
         "test_size": len(test_df),
