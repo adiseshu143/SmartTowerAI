@@ -6,7 +6,9 @@ import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
+from app.core.config import resolve_database_url_and_source
 from app.core.security import resolve_safe_path, sanitize_csv_cell
+from app.database.session import check_db_health, normalize_database_url
 from app.main import app
 from app.ml.feature_engineering import PREDICTION_FEATURES
 from app.ml.preprocessing import SUBSYSTEM_COLS, validate_and_preprocess_dataframe
@@ -127,15 +129,50 @@ def test_security_helpers(tmp_path: Path):
     assert sanitize_csv_cell("=CMD()") == "'=CMD()"
 
 
+def test_neon_database_resolution_and_ssl_normalization(monkeypatch):
+    # Production must prioritise NEON_DATABASE_URL over DATABASE_URL
+    monkeypatch.setenv("NEON_DATABASE_URL", "postgres://u:p@ep-abc.us-east-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://other:pass@localhost/other")
+    url, src = resolve_database_url_and_source(is_vercel=True, environment="production")
+    assert src == "NEON_DATABASE_URL"
+    norm = normalize_database_url(url)
+    assert norm.startswith("postgresql+psycopg2://")
+    assert "sslmode=require" in norm
+    assert "channel_binding" not in norm
+
+    # Production must NEVER silently fall back to SQLite when all Postgres vars are absent
+    for k in ("NEON_DATABASE_URL", "NEON_POSTGRES_URL", "POSTGRES_URL", "DATABASE_URL"):
+        monkeypatch.delenv(k, raising=False)
+    prod_url, prod_src = resolve_database_url_and_source(is_vercel=True, environment="production")
+    assert prod_url is None
+    assert prod_src == "missing_production_database_url"
+
+    # Local dev preserves SQLite fallback
+    dev_url, dev_src = resolve_database_url_and_source(is_vercel=False, environment="development")
+    assert dev_src == "local_sqlite"
+    assert dev_url.startswith("sqlite:///")
+
+    health = check_db_health()
+    assert health["connected"] is True
+
+
 def test_api_end_to_end_workflow():
     with TestClient(app) as client:
         r = client.get("/api/health")
         assert r.status_code == 200
         assert r.json()["status"] == "healthy"
+        assert r.json()["database"]["connected"] is True
 
         bldgs = client.get("/api/buildings").json()
         assert len(bldgs) >= 1
         bid = bldgs[0]["id"]
+
+        put_b = client.put(f"/api/buildings/{bid}", json={"electricity_tariff_inr": bldgs[0]["electricity_tariff_inr"]})
+        assert put_b.status_code == 200
+
+        ds_list = client.get(f"/api/datasets?building_id={bid}")
+        assert ds_list.status_code == 200
+        assert len(ds_list.json()) >= 1
 
         ov = client.get(f"/api/analytics/overview?building_id={bid}")
         assert ov.status_code == 200
@@ -168,6 +205,17 @@ def test_api_end_to_end_workflow():
         rid = recs["recommendations"][0]["id"]
         patch_r = client.patch(f"/api/recommendations/{rid}/status", json={"status": "under_review"})
         assert patch_r.status_code == 200
+
+        eff_sum = client.get(f"/api/efficiency/summary?building_id={bid}")
+        assert eff_sum.status_code == 200
+        assert eff_sum.json()["overall_score"] > 0
+
+        scen = client.post("/api/recommendations/scenarios", json={"building_id": bid, "scenario": "medium"})
+        assert scen.status_code == 200
+        assert "scenarios" in scen.json()
+
+        csv_exp = client.get(f"/api/reports/export/csv?building_id={bid}")
+        assert csv_exp.status_code == 200
 
         rep = client.post("/api/reports/generate", json={"building_id": bid})
         assert rep.status_code == 200

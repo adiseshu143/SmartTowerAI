@@ -11,11 +11,6 @@
       "entrypoint": "main:app"
     }
   },
-  "functions": {
-    "backend/main.py": {
-      "maxDuration": 60
-    }
-  },
   "rewrites": [
     {
       "source": "/api/(.*)",
