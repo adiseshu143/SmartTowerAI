@@ -9,7 +9,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api import routes_analytics, routes_buildings, routes_datasets, routes_ml_ops
 from app.core.config import get_settings
 from app.database.session import SessionLocal, init_db
-from app.services.pipeline_service import ensure_default_demo_building, seed_demo_workspace_if_needed
 
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
@@ -29,6 +28,8 @@ def ensure_initialized(seed_ml: bool = False) -> None:
     with _init_lock:
         if not _initialized:
             try:
+                from app.services.pipeline_service import ensure_default_demo_building, seed_demo_workspace_if_needed
+
                 init_db()
                 db = SessionLocal()
                 try:

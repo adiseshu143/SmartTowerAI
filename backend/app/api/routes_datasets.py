@@ -1,21 +1,17 @@
 """Datasets, CSV Upload/Template, Manual Entry, and Consumption Query endpoints."""
-import io
 from datetime import datetime
+import io
 from typing import List, Optional
 
-import pandas as pd
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.security import rate_limit_heavy_operation, resolve_safe_path, sanitize_csv_cell, sanitize_filename
+from app.core.security import rate_limit_heavy_operation, resolve_safe_path, sanitize_filename
 from app.database.session import get_db
-from app.ml.preprocessing import validate_and_preprocess_dataframe
 from app.models.entities import Building, ConsumptionRecord, Dataset
 from app.schemas.schemas import DatasetOut, ManualRecordCreate, SyntheticGenerateRequest
-from app.services.pipeline_service import ensure_building_has_demo_data, run_full_ml_and_assessment, store_dataset_dataframe
-from app.services.synthetic_data import REQUIRED_COLUMNS, generate_synthetic_tower_dataset
 
 
 router = APIRouter(tags=["Datasets & Consumption"])
@@ -23,6 +19,8 @@ router = APIRouter(tags=["Datasets & Consumption"])
 
 @router.get("/datasets", response_model=List[DatasetOut])
 def list_datasets(building_id: Optional[int] = None, db: Session = Depends(get_db)):
+    from app.services.pipeline_service import ensure_building_has_demo_data
+
     q = db.query(Dataset)
     if building_id is not None:
         ensure_building_has_demo_data(db, building_id)
@@ -33,6 +31,8 @@ def list_datasets(building_id: Optional[int] = None, db: Session = Depends(get_d
 @router.get("/datasets/template")
 def download_csv_template():
     """Return a clean sample CSV template matching the expected ingestion schema."""
+    from app.services.synthetic_data import REQUIRED_COLUMNS, generate_synthetic_tower_dataset
+
     sample_df, _ = generate_synthetic_tower_dataset(building_id=1, days=2, seed=42)
     sample_df = sample_df[REQUIRED_COLUMNS].head(24)
     buf = io.StringIO()
@@ -47,6 +47,9 @@ def download_csv_template():
 
 @router.post("/datasets/generate", dependencies=[Depends(rate_limit_heavy_operation)])
 def generate_synthetic_dataset(payload: SyntheticGenerateRequest, db: Session = Depends(get_db)):
+    from app.services.pipeline_service import run_full_ml_and_assessment, store_dataset_dataframe
+    from app.services.synthetic_data import generate_synthetic_tower_dataset
+
     settings = get_settings()
     if payload.building_id is not None:
         bldg = db.query(Building).filter(Building.id == payload.building_id).first()
@@ -94,6 +97,10 @@ async def upload_csv_dataset(
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
 ):
+    import pandas as pd
+    from app.ml.preprocessing import validate_and_preprocess_dataframe
+    from app.services.pipeline_service import run_full_ml_and_assessment, store_dataset_dataframe
+
     settings = get_settings()
     bldg = db.query(Building).filter(Building.id == building_id).first()
     if not bldg:

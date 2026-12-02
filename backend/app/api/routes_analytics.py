@@ -2,15 +2,11 @@
 from datetime import datetime
 from typing import Optional
 
-import numpy as np
-import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.database.session import get_db
 from app.models.entities import Anomaly, Building, Recommendation
-from app.services.efficiency_engine import EQUIPMENT_SPEC, assess_building_efficiency
-from app.services.pipeline_service import load_merged_predictions_df
 
 
 router = APIRouter(prefix="/analytics", tags=["Analytics"])
@@ -23,6 +19,8 @@ def _get_building_and_df(
     start_date: Optional[datetime],
     end_date: Optional[datetime],
 ):
+    from app.services.pipeline_service import load_merged_predictions_df
+
     bldg = db.query(Building).filter(Building.id == building_id).first()
     if not bldg:
         raise HTTPException(status_code=404, detail="Building not found.")
@@ -50,6 +48,9 @@ def analytics_overview(
     end_date: Optional[datetime] = None,
     db: Session = Depends(get_db),
 ):
+    import pandas as pd
+    from app.services.efficiency_engine import assess_building_efficiency
+
     bldg, ds, run, df = _get_building_and_df(db, building_id, dataset_id, start_date, end_date)
     eff = assess_building_efficiency(
         merged_df=df,
@@ -166,6 +167,10 @@ def analytics_electricity(
     end_date: Optional[datetime] = None,
     db: Session = Depends(get_db),
 ):
+    import numpy as np
+    import pandas as pd
+    from app.services.efficiency_engine import EQUIPMENT_SPEC
+
     bldg, ds, _run, df = _get_building_and_df(db, building_id, dataset_id, start_date, end_date)
     work = df.copy()
     ts = pd.to_datetime(work["timestamp"])
@@ -241,6 +246,9 @@ def analytics_water(
     end_date: Optional[datetime] = None,
     db: Session = Depends(get_db),
 ):
+    import numpy as np
+    import pandas as pd
+
     bldg, ds, _run, df = _get_building_and_df(db, building_id, dataset_id, start_date, end_date)
     work = df.copy()
     ts = pd.to_datetime(work["timestamp"])
@@ -328,6 +336,9 @@ def analytics_equipment(
     end_date: Optional[datetime] = None,
     db: Session = Depends(get_db),
 ):
+    import pandas as pd
+    from app.services.efficiency_engine import EQUIPMENT_SPEC, assess_building_efficiency
+
     bldg, ds, _run, df = _get_building_and_df(db, building_id, dataset_id, start_date, end_date)
     eff = assess_building_efficiency(
         merged_df=df,

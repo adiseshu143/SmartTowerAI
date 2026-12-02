@@ -6,7 +6,6 @@ import logging
 from typing import Optional
 import urllib.request
 
-import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from sqlalchemy.orm import Session
@@ -14,7 +13,6 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.security import rate_limit_heavy_operation, resolve_safe_path, sanitize_csv_cell, sanitize_filename
 from app.database.session import get_db
-from app.ml.prediction import load_latest_bundle, predict_single_point
 from app.models.entities import (
     Anomaly,
     Building,
@@ -24,7 +22,6 @@ from app.models.entities import (
     Recommendation,
     Report,
 )
-from app.reports.pdf_generator import generate_building_efficiency_pdf_bytes
 from app.schemas.schemas import (
     AssessEfficiencyRequest,
     GenerateReportRequest,
@@ -33,9 +30,6 @@ from app.schemas.schemas import (
     StatusUpdateRequest,
     TrainRequest,
 )
-from app.services.efficiency_engine import assess_building_efficiency
-from app.services.pipeline_service import ensure_building_has_demo_data, load_merged_predictions_df, run_full_ml_and_assessment
-from app.services.recommendation_engine import compute_savings_scenarios
 
 
 router = APIRouter(tags=["ML, Anomalies, Efficiency & Reports"])
@@ -43,6 +37,8 @@ router = APIRouter(tags=["ML, Anomalies, Efficiency & Reports"])
 
 @router.post("/ml/train", dependencies=[Depends(rate_limit_heavy_operation)])
 def train_models(payload: TrainRequest, db: Session = Depends(get_db)):
+    from app.services.pipeline_service import run_full_ml_and_assessment
+
     bldg = db.query(Building).filter(Building.id == payload.building_id).first()
     if not bldg:
         raise HTTPException(status_code=404, detail="Building not found.")
@@ -55,6 +51,8 @@ def train_models(payload: TrainRequest, db: Session = Depends(get_db)):
 
 @router.get("/ml/status")
 def ml_status(building_id: int, db: Session = Depends(get_db)):
+    from app.services.pipeline_service import ensure_building_has_demo_data
+
     ensure_building_has_demo_data(db, building_id)
     run = (
         db.query(ModelRun)
@@ -79,6 +77,9 @@ def ml_status(building_id: int, db: Session = Depends(get_db)):
 
 @router.get("/ml/metrics")
 def ml_metrics(building_id: int, db: Session = Depends(get_db)):
+    import pandas as pd
+    from app.services.pipeline_service import ensure_building_has_demo_data, load_merged_predictions_df
+
     ensure_building_has_demo_data(db, building_id)
     run = (
         db.query(ModelRun)
@@ -122,6 +123,8 @@ def ml_metrics(building_id: int, db: Session = Depends(get_db)):
 
 @router.post("/ml/predict")
 def ml_predict_point(payload: PredictPointRequest, db: Session = Depends(get_db)):
+    from app.ml.prediction import load_latest_bundle, predict_single_point
+
     settings = get_settings()
     try:
         bundle = load_latest_bundle(settings.model_path, payload.building_id, db=db)
@@ -149,6 +152,8 @@ def list_anomalies(
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
 ):
+    from app.services.pipeline_service import ensure_building_has_demo_data
+
     ensure_building_has_demo_data(db, building_id)
     q = db.query(Anomaly).filter(Anomaly.building_id == building_id)
     if severity:
@@ -210,6 +215,9 @@ def update_anomaly_status(anomaly_id: int, payload: StatusUpdateRequest, db: Ses
 
 @router.post("/efficiency/assess")
 def assess_efficiency_endpoint(payload: AssessEfficiencyRequest, db: Session = Depends(get_db)):
+    from app.services.efficiency_engine import assess_building_efficiency
+    from app.services.pipeline_service import load_merged_predictions_df
+
     bldg = db.query(Building).filter(Building.id == payload.building_id).first()
     if not bldg:
         raise HTTPException(status_code=404, detail="Building not found.")
@@ -250,6 +258,8 @@ def assess_efficiency_endpoint(payload: AssessEfficiencyRequest, db: Session = D
 
 @router.get("/efficiency/summary")
 def get_efficiency_summary(building_id: int, db: Session = Depends(get_db)):
+    from app.services.pipeline_service import ensure_building_has_demo_data
+
     ensure_building_has_demo_data(db, building_id)
     row = (
         db.query(EfficiencyAssessment)
@@ -288,6 +298,8 @@ def get_efficiency_summary(building_id: int, db: Session = Depends(get_db)):
 
 @router.get("/recommendations")
 def list_recommendations(building_id: int, db: Session = Depends(get_db)):
+    from app.services.pipeline_service import ensure_building_has_demo_data
+
     ensure_building_has_demo_data(db, building_id)
     recs = (
         db.query(Recommendation)
@@ -334,6 +346,8 @@ def update_recommendation_status(rec_id: int, payload: StatusUpdateRequest, db: 
 
 @router.post("/recommendations/scenarios")
 def calculate_scenarios(payload: SavingsScenarioRequest, db: Session = Depends(get_db)):
+    from app.services.recommendation_engine import compute_savings_scenarios
+
     bldg = db.query(Building).filter(Building.id == payload.building_id).first()
     if not bldg:
         raise HTTPException(status_code=404, detail="Building not found.")
@@ -379,6 +393,10 @@ def _upload_pdf_to_vercel_blob(filename: str, pdf_bytes: bytes, token: str) -> O
 
 @router.post("/reports/generate")
 def generate_report(payload: GenerateReportRequest, db: Session = Depends(get_db)):
+    from app.reports.pdf_generator import generate_building_efficiency_pdf_bytes
+    from app.services.efficiency_engine import assess_building_efficiency
+    from app.services.pipeline_service import load_merged_predictions_df
+
     settings = get_settings()
     bldg = db.query(Building).filter(Building.id == payload.building_id).first()
     if not bldg:
@@ -560,6 +578,8 @@ def export_analytical_csv(
     end_date: Optional[datetime] = None,
     db: Session = Depends(get_db),
 ):
+    from app.services.pipeline_service import load_merged_predictions_df
+
     try:
         _ds, _run, df = load_merged_predictions_df(
             db,

@@ -1,12 +1,10 @@
 """End-to-end backend orchestration service connecting DB, ML, Efficiency, and Recommendations."""
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple, TYPE_CHECKING
 
-import pandas as pd
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.ml.train import train_building_models
 from app.models.entities import (
     Anomaly,
     Building,
@@ -18,9 +16,9 @@ from app.models.entities import (
     Prediction,
     Recommendation,
 )
-from app.services.efficiency_engine import assess_building_efficiency
-from app.services.recommendation_engine import generate_recommendations
-from app.services.synthetic_data import generate_synthetic_tower_dataset
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 
 DEFAULT_EQUIPMENT = [
@@ -80,7 +78,7 @@ def ensure_default_demo_building(db: Session) -> Building:
 def store_dataset_dataframe(
     db: Session,
     building: Building,
-    df: pd.DataFrame,
+    df: "pd.DataFrame",
     name: str,
     source: str,
     is_synthetic: bool,
@@ -90,6 +88,8 @@ def store_dataset_dataframe(
     file_path: Optional[str] = None,
 ) -> Dataset:
     """Persist validated Dataset metadata and ConsumptionRecord rows."""
+    import pandas as pd
+
     ts_series = pd.to_datetime(df["timestamp"])
     ds = Dataset(
         building_id=building.id,
@@ -151,8 +151,9 @@ def load_dataset_dataframe(
     db: Session,
     building_id: int,
     dataset_id: Optional[int] = None,
-) -> Tuple[Dataset, pd.DataFrame]:
+) -> Tuple[Dataset, "pd.DataFrame"]:
     """Load latest (or specified) dataset and its consumption records into a DataFrame."""
+    import pandas as pd
     q = db.query(Dataset).filter(Dataset.building_id == building_id)
     if dataset_id is not None:
         ds = q.filter(Dataset.id == dataset_id).first()
@@ -208,6 +209,11 @@ def run_full_ml_and_assessment(
     dataset_id: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Train ML models on dataset, persist predictions/anomalies, assess efficiency, and generate recommendations."""
+    import pandas as pd
+    from app.ml.train import train_building_models
+    from app.services.efficiency_engine import assess_building_efficiency
+    from app.services.recommendation_engine import generate_recommendations
+
     settings = get_settings()
     ds, df = load_dataset_dataframe(db, building.id, dataset_id)
 
@@ -353,8 +359,9 @@ def load_merged_predictions_df(
     dataset_id: Optional[int] = None,
     period_start: Optional[datetime] = None,
     period_end: Optional[datetime] = None,
-) -> Tuple[Dataset, Optional[ModelRun], pd.DataFrame]:
+) -> Tuple[Dataset, Optional[ModelRun], "pd.DataFrame"]:
     """Load joined actual consumption + ML predictions filtered by date range."""
+    import pandas as pd
     ds, raw_df = load_dataset_dataframe(db, building_id, dataset_id)
     run = (
         db.query(ModelRun)
@@ -405,6 +412,8 @@ def load_merged_predictions_df(
 
 def seed_demo_workspace_if_needed(db: Session) -> None:
     """Populate initial demo building, 90-day synthetic dataset, and trained ML run on fresh start."""
+    from app.services.synthetic_data import generate_synthetic_tower_dataset
+
     settings = get_settings()
     bldg = ensure_default_demo_building(db)
     existing_ds = db.query(Dataset).filter(Dataset.building_id == bldg.id).first()
