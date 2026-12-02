@@ -1,0 +1,1 @@
+"""SmartTower AI backend package."""
